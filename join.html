@@ -85,7 +85,7 @@
           <input type="email" id="email" required placeholder="Email" class="w-full px-4 py-3.5 rounded-xl bg-gray-50 border border-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-esu-500 transition" />
           <input type="password" id="password" required minlength="6" placeholder="Password (min 6 characters)" class="w-full px-4 py-3.5 rounded-xl bg-gray-50 border border-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-esu-500 transition" />
           <input type="password" id="passwordConfirm" required minlength="6" placeholder="Confirm password" class="w-full px-4 py-3.5 rounded-xl bg-gray-50 border border-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-esu-500 transition" />
-          <textarea id="homeAddress" rows="2" required placeholder="Home address" class="w-full px-4 py-3.5 rounded-xl bg-gray-50 border border-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-esu-500 transition resize-none"></textarea>
+          <p id="ref-banner" class="hidden text-xs text-esu-800 bg-esu-50 border border-esu-100 rounded-xl px-3 py-2"></p>
           <button type="button" onclick="nextStep(1)" class="w-full py-3.5 rounded-xl bg-esu-600 text-white font-semibold hover:bg-esu-700 transition shadow-md mt-2">Continue</button>
         </div>
 
@@ -112,6 +112,7 @@
           </div>
           <input type="text" id="county" required placeholder="County" class="w-full px-4 py-3.5 rounded-xl bg-gray-50 border border-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-esu-500 transition" />
           <input type="text" id="zip" required placeholder="ZIP Code" class="w-full px-4 py-3.5 rounded-xl bg-gray-50 border border-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-esu-500 transition" />
+          <textarea id="homeAddress" rows="2" required placeholder="Home address" class="w-full px-4 py-3.5 rounded-xl bg-gray-50 border border-gray-200 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-esu-500 transition resize-none"></textarea>
           <div class="flex gap-3 mt-4">
             <button type="button" onclick="prevStep(3)" class="flex-1 py-3 rounded-xl border border-gray-200 text-gray-700 font-medium hover:bg-gray-50">Back</button>
             <button type="button" onclick="nextStep(3)" class="flex-1 py-3 rounded-xl bg-esu-600 text-white font-semibold hover:bg-esu-700">Continue</button>
@@ -147,6 +148,20 @@
   <script type="module">
     import { auth, db, createUserWithEmailAndPassword, updateProfile, doc, setDoc, serverTimestamp } from './js/firebase.js';
 
+    (function captureRef() {
+      const raw = new URLSearchParams(window.location.search).get('ref') || '';
+      const ref = raw.trim();
+      if (/^[A-Za-z0-9_-]{8,64}$/.test(ref)) {
+        sessionStorage.setItem('esu_ref', ref);
+      }
+      const saved = sessionStorage.getItem('esu_ref');
+      const banner = document.getElementById('ref-banner');
+      if (saved && banner) {
+        banner.textContent = 'You are joining through a member invite link.';
+        banner.classList.remove('hidden');
+      }
+    })();
+
     let currentStep = 1;
     window.nextStep = function(from) { if (!validateStep(from)) return; if (from < 4) showStep(from + 1); };
     window.prevStep = function(from) { if (from > 1) showStep(from - 1); };
@@ -174,7 +189,7 @@
     }
     function validateStep(step) {
       if (step === 1) {
-        for (const id of ['firstName','lastName','phone','email','password','passwordConfirm','homeAddress']) {
+        for (const id of ['firstName','lastName','phone','email','password','passwordConfirm']) {
           if (!document.getElementById(id).value.trim()) { alert('Please fill in all fields.'); return false; }
         }
         if (document.getElementById('password').value.length < 6) { alert('Password must be at least 6 characters.'); return false; }
@@ -186,7 +201,7 @@
         return true;
       }
       if (step === 3) {
-        for (const id of ['dob','county','zip']) {
+        for (const id of ['dob','county','zip','homeAddress']) {
           if (!document.getElementById(id).value.trim()) { alert('Please fill in all fields.'); return false; }
         }
         return true;
@@ -213,6 +228,7 @@
       const lastName = document.getElementById('lastName').value.trim();
       const email = document.getElementById('email').value.trim();
       const ageEl = document.querySelector('input[name="ageRange"]:checked');
+      const refCode = sessionStorage.getItem('esu_ref') || '';
       const profile = {
         firstName, lastName, email,
         phone: document.getElementById('phone').value.trim(),
@@ -225,8 +241,23 @@
       };
       try {
         const cred = await createUserWithEmailAndPassword(auth, email, document.getElementById('password').value);
+        if (refCode && refCode !== cred.user.uid) {
+          profile.referredBy = refCode;
+        }
         await updateProfile(cred.user, { displayName: firstName + ' ' + lastName });
         await setDoc(doc(db, 'members', cred.user.uid), profile);
+        if (profile.referredBy) {
+          try {
+            await setDoc(doc(db, 'referrals', cred.user.uid), {
+              referrerId: profile.referredBy,
+              referredId: cred.user.uid,
+              referredName: firstName + ' ' + lastName,
+              referredEmail: email,
+              createdAt: serverTimestamp()
+            });
+          } catch (_) {}
+        }
+        sessionStorage.removeItem('esu_ref');
         localStorage.setItem('esu_member', JSON.stringify({ ...profile, uid: cred.user.uid, joinedAt: new Date().toISOString() }));
         document.querySelectorAll('.step').forEach(s => s.classList.add('hidden'));
         document.getElementById('success').classList.remove('hidden');

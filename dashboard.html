@@ -64,6 +64,7 @@
             <button data-tab="overview" class="tab-nav hover:text-white transition">Overview</button>
             <button data-tab="feed" class="tab-nav hover:text-white transition">Circle Feed</button>
             <button data-tab="profile" class="tab-nav hover:text-white transition">Profile & Payouts</button>
+            <button data-tab="referrals" class="tab-nav hover:text-white transition">Referrals</button>
             <button data-tab="causes" class="tab-nav hover:text-white transition">Causes</button>
           </nav>
           <div class="flex items-center gap-3">
@@ -77,6 +78,7 @@
           <button data-tab="overview" class="tab-nav px-3 py-1.5 rounded-full bg-white/10 whitespace-nowrap">Overview</button>
           <button data-tab="feed" class="tab-nav px-3 py-1.5 rounded-full bg-white/10 whitespace-nowrap">Feed</button>
           <button data-tab="profile" class="tab-nav px-3 py-1.5 rounded-full bg-white/10 whitespace-nowrap">Profile & Payouts</button>
+          <button data-tab="referrals" class="tab-nav px-3 py-1.5 rounded-full bg-white/10 whitespace-nowrap">Referrals</button>
           <button data-tab="causes" class="tab-nav px-3 py-1.5 rounded-full bg-white/10 whitespace-nowrap">Causes</button>
         </div>
       </div>
@@ -493,6 +495,29 @@
       </div>
     </div>
 
+    <!-- ========== TAB: REFERRALS ========== -->
+    <div id="tab-referrals" class="tab-panel">
+      <div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+        <h2 class="text-2xl md:text-3xl font-bold mb-2">People you invited</h2>
+        <p class="text-gray-600 mb-6">Share your link. Anyone who joins through it shows up on this list.</p>
+        <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-8">
+          <label class="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Your invite link</label>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input id="invite-link" type="text" readonly class="flex-1 px-4 py-3 rounded-xl bg-gray-50 border border-gray-200 text-sm text-gray-700" />
+            <button type="button" id="copy-invite" class="px-5 py-3 rounded-xl bg-esu-600 text-white text-sm font-semibold hover:bg-esu-700">Copy link</button>
+          </div>
+          <p id="invite-copied" class="hidden text-xs text-esu-700 mt-2">Link copied.</p>
+        </div>
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-bold text-lg">Referred list</h3>
+          <span id="referral-count" class="text-sm text-gray-500">0 people</span>
+        </div>
+        <div id="referral-list" class="space-y-3">
+          <p class="text-sm text-gray-500">No one has joined with your link yet.</p>
+        </div>
+      </div>
+    </div>
+
     <!-- ========== TAB: CAUSES ========== -->
     <div id="tab-causes" class="tab-panel">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
@@ -592,7 +617,7 @@
   <script type="module">
     import {
       auth, db, storage, signOut, onAuthStateChanged, doc, getDoc, updateDoc, setDoc,
-      collection, addDoc, query, orderBy, limit, onSnapshot, serverTimestamp,
+      collection, addDoc, getDocs, query, orderBy, limit, where, onSnapshot, serverTimestamp,
       updateProfile, ref, uploadBytes, getDownloadURL
     } from './js/firebase.js';
 
@@ -1087,6 +1112,59 @@
       });
     }
 
+    function setupInviteLink() {
+      const input = document.getElementById('invite-link');
+      if (!input || !currentUser) return;
+      const joinUrl = new URL('join.html', window.location.href);
+      joinUrl.search = '';
+      joinUrl.searchParams.set('ref', currentUser.uid);
+      input.value = joinUrl.toString();
+    }
+
+    document.getElementById('copy-invite')?.addEventListener('click', async () => {
+      const input = document.getElementById('invite-link');
+      if (!input || !input.value) return;
+      try {
+        await navigator.clipboard.writeText(input.value);
+      } catch (_) {
+        input.select();
+        document.execCommand('copy');
+      }
+      const note = document.getElementById('invite-copied');
+      if (note) {
+        note.classList.remove('hidden');
+        setTimeout(() => note.classList.add('hidden'), 2000);
+      }
+    });
+
+    async function loadMyReferrals() {
+      const listEl = document.getElementById('referral-list');
+      const countEl = document.getElementById('referral-count');
+      if (!listEl || !currentUser) return;
+      try {
+        const snap = await getDocs(query(collection(db, 'referrals'), where('referrerId', '==', currentUser.uid)));
+        const rows = snap.docs.map(d => d.data()).sort((a, b) => {
+          const ta = a.createdAt && a.createdAt.toDate ? a.createdAt.toDate().getTime() : 0;
+          const tb = b.createdAt && b.createdAt.toDate ? b.createdAt.toDate().getTime() : 0;
+          return tb - ta;
+        });
+        if (countEl) countEl.textContent = rows.length + (rows.length === 1 ? ' person' : ' people');
+        if (!rows.length) {
+          listEl.innerHTML = '<p class="text-sm text-gray-500">No one has joined with your link yet.</p>';
+          return;
+        }
+        listEl.innerHTML = rows.map(r => {
+          const when = r.createdAt && r.createdAt.toDate ? r.createdAt.toDate().toLocaleDateString() : '';
+          return '<div class="bg-white border border-gray-100 rounded-xl p-4 flex items-center justify-between gap-3">' +
+            '<div><p class="font-semibold text-gray-900">' + esc(r.referredName || 'Member') + '</p>' +
+            '<p class="text-xs text-gray-500">' + esc(r.referredEmail || '') + '</p></div>' +
+            '<span class="text-xs text-gray-400 whitespace-nowrap">' + esc(when) + '</span></div>';
+        }).join('');
+      } catch (err) {
+        listEl.innerHTML = '<p class="text-sm text-gray-500">Could not load your referred list. Check Firestore rules for the referrals collection.</p>';
+      }
+    }
+
     // Auth
     onAuthStateChanged(auth, async (user) => {
       if (!user) { showAuth(); return; }
@@ -1111,11 +1189,15 @@
         }
         listenFeeds();
         listenCauseEngagements();
+        setupInviteLink();
+        loadMyReferrals();
       } catch (e) {
         fillProfile({ firstName: user.displayName || 'Member', email: user.email });
         showDash();
         listenFeeds();
         listenCauseEngagements();
+        setupInviteLink();
+        loadMyReferrals();
       }
     });
 

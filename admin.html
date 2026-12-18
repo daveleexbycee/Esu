@@ -61,6 +61,7 @@
         <button type="button" data-tab="payouts" class="nav-btn px-3 py-1.5 rounded-full whitespace-nowrap">Payouts to fund</button>
         <button type="button" data-tab="support" class="nav-btn px-3 py-1.5 rounded-full whitespace-nowrap">Support chat</button>
         <button type="button" data-tab="requests" class="nav-btn px-3 py-1.5 rounded-full whitespace-nowrap">Requests</button>
+        <button type="button" data-tab="referrals" class="nav-btn px-3 py-1.5 rounded-full whitespace-nowrap">Referrals</button>
       </div>
     </header>
 
@@ -121,6 +122,17 @@
           <p class="text-sm text-gray-500">Member asks — pair with payout details when funding is approved.</p>
         </div>
         <div id="admin-requests" class="space-y-3">
+          <p class="text-gray-500 text-sm">Loading…</p>
+        </div>
+      </section>
+
+      <!-- REFERRALS -->
+      <section id="tab-referrals" class="tab-panel">
+        <div class="mb-6">
+          <h1 class="text-2xl font-bold">Who invited whom</h1>
+          <p class="text-sm text-gray-500">Everyone who joined through a member’s invite link, grouped under that member.</p>
+        </div>
+        <div id="referral-tree" class="space-y-4">
           <p class="text-gray-500 text-sm">Loading…</p>
         </div>
       </section>
@@ -201,9 +213,69 @@
         allMembers.sort((a, b) => String(a.firstName || '').localeCompare(String(b.firstName || '')));
         renderMembers(allMembers);
         renderPayoutsBoard(allMembers);
+        renderReferralTree(allMembers);
       } catch (e) {
         el.innerHTML = '<p class="text-sm text-red-600">Could not load members. Update Firestore rules so admins can read all <code>members</code> documents.</p>';
       }
+    }
+
+    function memberName(m) {
+      if (!m) return 'Unknown member';
+      return [m.firstName, m.lastName].filter(Boolean).join(' ') || m.email || 'Member';
+    }
+
+    function referrerLabel(m) {
+      if (!m || !m.referredBy) return '— (joined without an invite link)';
+      const ref = allMembers.find(x => x.uid === m.referredBy);
+      if (!ref) return esc(m.referredBy) + ' (link owner not in the member list)';
+      return esc(memberName(ref)) + ' · ' + esc(ref.email || '');
+    }
+
+    function invitedCount(uid) {
+      return allMembers.filter(x => x.referredBy === uid).length;
+    }
+
+    function renderReferralTree(list) {
+      const el = document.getElementById('referral-tree');
+      if (!el) return;
+      const invited = list.filter(m => m.referredBy);
+      if (!invited.length) {
+        el.innerHTML = '<p class="text-sm text-gray-500">No invite-link signups yet.</p>';
+        return;
+      }
+      const groups = {};
+      invited.forEach(m => {
+        if (!groups[m.referredBy]) groups[m.referredBy] = [];
+        groups[m.referredBy].push(m);
+      });
+      el.innerHTML = Object.keys(groups).map(referrerId => {
+        const ref = list.find(x => x.uid === referrerId);
+        const title = ref ? memberName(ref) : 'Unknown link (' + referrerId.slice(0, 8) + '…)';
+        const email = ref && ref.email ? ref.email : '';
+        const people = groups[referrerId].map(m => {
+          return `<li class="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-gray-50 last:border-0">
+            <div>
+              <p class="font-medium text-gray-900">${esc(memberName(m))}</p>
+              <p class="text-xs text-gray-500">${esc(m.email || '—')} · ${esc(m.county || '—')}</p>
+            </div>
+            <button type="button" data-uid="${esc(m.uid)}" class="view-member text-sm text-esu-700 font-semibold hover:underline">View</button>
+          </li>`;
+        }).join('');
+        return `<div class="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
+          <div class="flex flex-wrap items-start justify-between gap-2 mb-2">
+            <div>
+              <p class="text-xs uppercase tracking-wide text-gray-400">Invite link owner</p>
+              <p class="font-bold text-gray-900">${esc(title)}</p>
+              <p class="text-xs text-gray-500">${esc(email)}</p>
+            </div>
+            <span class="text-xs font-semibold bg-esu-50 text-esu-800 px-2 py-1 rounded">${groups[referrerId].length} under this link</span>
+          </div>
+          <ul>${people}</ul>
+        </div>`;
+      }).join('');
+      el.querySelectorAll('.view-member').forEach(btn => {
+        btn.addEventListener('click', () => openMemberModal(btn.dataset.uid));
+      });
     }
 
     function renderMembers(list) {
@@ -231,6 +303,7 @@
               <span class="font-semibold">${esc(name)}</span>
               ${m.role === 'admin' ? '<span class="text-[10px] uppercase bg-esu-100 text-esu-800 px-1.5 py-0.5 rounded">Admin</span>' : ''}
               ${disabled ? '<span class="text-[10px] uppercase bg-red-100 text-red-700 px-1.5 py-0.5 rounded">Disabled</span>' : ''}
+              ${m.referredBy ? '<span class="text-[10px] uppercase bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">Referred</span>' : ''}
             </div>
             <p class="text-xs text-gray-500 truncate">${esc(m.email || '—')} · ${esc(m.county || '—')}</p>
             <p class="text-xs text-gray-400 mt-0.5">${payoutCount} payout method(s)</p>
@@ -279,6 +352,8 @@
         <p><span class="text-gray-500">County:</span> ${esc(m.county || '—')}</p>
         <p><span class="text-gray-500">Address:</span> ${esc(m.homeAddress || '—')}</p>
         <p><span class="text-gray-500">Status:</span> ${m.disabled ? '<span class="text-red-600 font-medium">Disabled</span>' : '<span class="text-esu-700 font-medium">Active</span>'}</p>
+        <p><span class="text-gray-500">Invited by:</span> ${referrerLabel(m)}</p>
+        <p><span class="text-gray-500">People they invited:</span> ${invitedCount(m.uid)}</p>
         <div class="pt-2">
           <p class="font-semibold mb-2">Payout details (for approved funding)</p>
           <div class="space-y-2">${payoutHtml}</div>
